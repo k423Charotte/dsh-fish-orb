@@ -176,3 +176,56 @@ void import('@deepseek-ai/dsh-llm').then((mod) => {
 - ❌ **不能**跨应用划词（需要系统级全局钩子，在主进程）
 - ✅ **能**做的：页面内悬浮球、拖动吸附、面板、派发、结果回流
 - 参考的 deepseek-harness-orb 是 **fork 整个 dsh** 的产物，本机是打包好的 `app.asar`，**代码搬不过来** —— 搬设计，不搬代码。
+
+---
+
+## 附录：状态文件 schema（从 README 移入）
+
+`%USERPROFILE%\.dsh\.fish-orb-state.json`（其他系统 `$DSH_HOME/.fish-orb-state.json`）
+
+```json
+{
+  "version": 1,
+  "ball": { "right": 18, "bottom": 132 },
+  "size": 64,
+  "enabled": true,
+  "target_session_id": "",
+  "avatar": null,
+  "tasks": [
+    { "id": "t1", "text": "…", "status": "done", "createdAt": 1792253757743,
+      "finishedAt": 1792253760743, "result": "已投递给会话 …", "sessionId": "…", "readAt": null }
+  ],
+  "schedules": [
+    { "id": "s1", "text": "…", "sessionId": "…",
+      "rule": { "kind": "interval", "everyMinutes": 30 },
+      "enabled": true, "nextRunAt": 1792255200000, "lastRunAt": null, "lastResult": null }
+  ]
+}
+```
+
+- `size`：44–120（默认 64）；`avatar`：`null` = 默认 🐟，否则是 `png`/`jpeg`/`webp`
+- `schedules[].rule.kind`：`once`（`at` ISO 时间）/ `interval`（`everyMinutes`）/ `daily`（`time: "HH:MM"`，本机时区）
+- 任务与定时记录都是临时的：DSH 重启清空 `tasks`（`schedules` 保留）
+
+## 附录：Host 半接口表（从 README 移入）
+
+| 方法 | 路径 | 用途 |
+| --- | --- | --- |
+| GET | `/fish-orb/state.json` | 读球位置 / 大小 / 目标会话 / 任务 |
+| PUT | `/fish-orb/state.json` | 合并写（只改传进来的字段） |
+| GET | `/fish-orb/sessions.json` | 可选目标会话（工作区里真实存在的那些） |
+| POST | `/fish-orb/dispatch.json` | 派一句话（`{ text }`） |
+| GET | `/fish-orb/tasks.json` | 任务列表 + `unreadCount`（面板轮询它） |
+| POST | `/fish-orb/tasks/read.json` | 标记已读（不传 `ids` = 全标） |
+| GET | `/fish-orb/health.json` | 自检：webServer / agents 是否可用 |
+
+全部走**来源校验**（Host 必须是回环；带 Origin/Referer 的必须是本机或 `dsh-app:`/`file:`/`chrome-extension:`）。
+从命令行直接 `curl` 会被宿主的信任栅栏挡成 401 —— **这是正常的**，页面内 `fetch` 才带得上认证。
+
+## 附录：离线自检
+
+```bash
+node tools/smoke-test.mjs
+```
+
+离线可跑（不碰真实状态文件）。运行时行为仍需在 DSH 里验。
