@@ -431,25 +431,17 @@ async function collectSessions(ctx, log) {
     }
   }
 
-  // 补标题：listSessions() 只给 id，标题要单独批量取（bili-duty 的 listSessions 也做了这一步）
-  if (out.length > 0) {
-    try {
-      const sessionQuery = typeof ctx.get === 'function' ? ctx.get('sessionQuery') : undefined
-      if (sessionQuery && typeof sessionQuery.readTitleSnapshots === 'function') {
-        const results = await sessionQuery.readTitleSnapshots(out.map((s) => s.id), new AbortController().signal)
-        if (Array.isArray(results)) {
-          for (const r of results) {
-            const id = String(r?.sessionId ?? r?.id ?? r?.session?.id ?? '')
-            const title = pickTitle(r)
-            if (!id || !title) continue
-            const hit = out.find((s) => s.id === id)
-            if (hit && !hit.title) hit.title = title
-          }
-        }
-      }
-    } catch (err) {
-      log('readTitleSnapshots 补标题失败：', String(err?.message || err))
-    }
+  // 补标题：**投影缓存**才是唯一稳定来源。
+  //
+  // ⚠️ 2026-12-01 实测：`sessionQuery` **没有** `readTitleSnapshots` 这个方法，
+  //    原来这里那段 `typeof === 'function'` 判断让它变成了死代码 —— 标题全靠
+  //    `pickTitle(record)` 碰运气，挖不到就退到工作目录名（下拉里那些 📁 xxx）。
+  //    标题实际躺在：`~/.dsh/storages/session_projcache/sessions/<id>.json`
+  //    → `record.rows.title.val`，cwd 在 `record.identity.cwd`。
+  for (const item of out) {
+    const facts = readProjectionFacts(item.id)
+    if (!item.title && facts.title) item.title = facts.title
+    if (!item.cwd && facts.cwd) item.cwd = facts.cwd
   }
 
   // 补：活着但不在全量列表里的（比如刚建还没落盘）
@@ -525,6 +517,40 @@ function isHiddenSession(record) {
     if (record[key] !== undefined && record[key] !== null && record[key] !== '') return true
   }
   return false
+}
+
+/** 会话投影缓存目录（标题的唯一稳定来源）。 */
+const SESSION_PROJCACHE_DIR = path.join(DSH_HOME, 'storages', 'session_projcache', 'sessions')
+
+/**
+ * 从会话投影缓存读标题 / 工作目录。
+ *
+ * 为什么非要读文件：`sessionQuery` 没有能拿标题的方法，`listSessions()` 的记录不带标题，
+ * `inspectSession(id, s => s.title)` 对冷会话也读不到。
+ * 侧边栏显示的标题就存在这里：`<id>.json` → `record.rows.title.val`。
+ * 带 mtime 缓存，避免每次刷新都重解析；读不到返回空，界面自会退到目录名。
+ */
+const projectionFactsCache = new Map()
+
+function readProjectionFacts(sessionId) {
+  const empty = { title: '', cwd: '' }
+  try {
+    const file = path.join(SESSION_PROJCACHE_DIR, `${sessionId}.json`)
+    const info = fs.statSync(file)
+    const cached = projectionFactsCache.get(sessionId)
+    if (cached && cached.mtimeMs === info.mtimeMs) return cached
+    if (info.size > 8 * 1024 * 1024) return empty
+    const parsed = JSON.parse(fs.readFileSync(file, 'utf8'))
+    const facts = {
+      mtimeMs: info.mtimeMs,
+      title: String(parsed?.record?.rows?.title?.val ?? '').trim(),
+      cwd: String(parsed?.record?.identity?.cwd ?? '').trim(),
+    }
+    projectionFactsCache.set(sessionId, facts)
+    return facts
+  } catch {
+    return empty
+  }
 }
 
 /**

@@ -221,7 +221,8 @@ window.__ModuleLoader__.load({
             const mark = s.live ? '（运行中）' : '（未打开）'
             // 标题挖不到时退到工作目录名 —— 至少能区分是哪个会话（免得满屏"未命名"）
             const dirName = s.cwd ? String(s.cwd).split(/[\\/]/u).filter(Boolean).pop() : ''
-            const label = s.title || (dirName ? `📁 ${dirName}` : '(未命名)')
+            // 没标题的通常是**空白会话**（从没发过消息，投影缓存里 title.val 是 null）
+            const label = s.title || (dirName ? `📁 ${dirName}（空白会话）` : '（空白会话）')
             opt.textContent = `${label} ${mark} · ${String(s.id).slice(0, 8)}…`
             sessSelect.appendChild(opt)
           }
@@ -742,10 +743,19 @@ window.__ModuleLoader__.load({
         }
       }
 
-      /** 面板打开时每秒拉一次；关闭时停（PLAN §11：别空转）。 */
+      /**
+       * 面板打开时每秒拉一次任务；关闭时停（PLAN §11：别空转）。
+       * 会话列表变化慢，每 5 跳（5 秒）刷一次就够 —— 这样新建/关闭会话后
+       * 下拉会自动更新，不用手动关开面板。
+       */
       function startPolling() {
         stopPolling()
-        pollTimer = setInterval(() => { void refreshTasks() }, 1000)
+        let tick = 0
+        pollTimer = setInterval(() => {
+          void refreshTasks()
+          tick += 1
+          if (tick % 5 === 0) void loadSessions()
+        }, 1000)
       }
 
       function stopPolling() {
